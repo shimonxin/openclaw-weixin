@@ -8,6 +8,7 @@ import { generateId } from "../util/random.js";
 import type { MessageItem, SendMessageReq } from "../api/types.js";
 import { MessageItemType, MessageState, MessageType } from "../api/types.js";
 import type { UploadedFileInfo } from "../cdn/upload.js";
+import { SILK_ENCODE_TYPE, SILK_SAMPLE_RATE } from "../media/silk-transcode.js";
 
 function generateClientId(): string {
   return generateId("openclaw-weixin");
@@ -259,4 +260,38 @@ export async function sendFileMessageWeixin(params: {
   };
 
   return sendMediaItems({ to, text, mediaItem: fileItem, opts, label: "sendFileMessageWeixin" });
+}
+
+/**
+ * Send a voice message downstream using a previously uploaded SILK file.
+ * VoiceItem: media (CDN ref), encode_type, sample_rate, playtime.
+ * Includes an optional text caption sent as a separate TEXT item first.
+ */
+export async function sendVoiceMessageWeixin(params: {
+  to: string;
+  text: string;
+  uploaded: UploadedFileInfo;
+  durationMs: number;
+  opts: WeixinApiOptions & { contextToken?: string };
+}): Promise<{ messageId: string }> {
+  const { to, text, uploaded, durationMs, opts } = params;
+  if (!opts.contextToken) {
+    logger.warn(`sendVoiceMessageWeixin: contextToken missing for to=${to}, sending without context`);
+  }
+
+  const voiceItem: MessageItem = {
+    type: MessageItemType.VOICE,
+    voice_item: {
+      media: {
+        encrypt_query_param: uploaded.downloadEncryptedQueryParam,
+        aes_key: Buffer.from(uploaded.aeskey).toString("base64"),
+        encrypt_type: 1,
+      },
+      encode_type: SILK_ENCODE_TYPE,
+      sample_rate: SILK_SAMPLE_RATE,
+      playtime: durationMs,
+    },
+  };
+
+  return sendMediaItems({ to, text, mediaItem: voiceItem, opts, label: "sendVoiceMessageWeixin" });
 }

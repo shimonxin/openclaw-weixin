@@ -228,6 +228,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           text: ctx.text ?? "",
           opts: { baseUrl: account.baseUrl, token: account.token, contextToken },
           cdnBaseUrl: account.cdnBaseUrl,
+          asVoice: (ctx as Record<string, unknown>).asVoice as boolean | undefined,
         });
         return { channel: "openclaw-weixin", messageId: result.messageId };
       }

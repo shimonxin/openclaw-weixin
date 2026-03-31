@@ -155,3 +155,19 @@ export async function uploadFileAttachmentToWeixin(params: {
     label: "uploadFileAttachmentToWeixin",
   });
 }
+
+/** Upload a local voice (SILK) file to the Weixin CDN.
+ * Uses media_type=VOICE; no thumbnail required.
+ */
+export async function uploadVoiceToWeixin(params: {
+  filePath: string;
+  toUserId: string;
+  opts: WeixinApiOptions;
+  cdnBaseUrl: string;
+}): Promise<UploadedFileInfo> {
+  return uploadMediaToCdn({
+    ...params,
+    mediaType: UploadMediaType.VOICE,
+    label: "uploadVoiceToWeixin",
+  });
+}

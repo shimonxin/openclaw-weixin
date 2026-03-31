@@ -1,7 +1,11 @@
+import fs from "node:fs/promises";
 import { logger } from "../util/logger.js";
 
 /** Default sample rate for Weixin voice messages. */
-const SILK_SAMPLE_RATE = 24_000;
+export const SILK_SAMPLE_RATE = 24_000;
+
+/** Weixin voice encode type for SILK. */
+export const SILK_ENCODE_TYPE = 6;
 
 /**
  * Wrap raw pcm_s16le bytes in a WAV container.
@@ -70,5 +74,81 @@ export async function silkToWav(silkBuf: Buffer): Promise<Buffer | null> {
   } catch (err) {
     logger.warn(`silkToWav: transcode failed, will use raw silk err=${String(err)}`);
     return null;
+  }
+}
+
+/**
+ * Convert a local audio file (WAV, MP3, OGG, etc.) to SILK using silk-wasm + ffmpeg.
+ *
+ * Steps:
+ *  1. If the file is not WAV/PCM, use ffmpeg to transcode to mono 24kHz s16le WAV.
+ *  2. Use silk-wasm's encode() to convert WAV to SILK.
+ *
+ * Returns a Buffer of SILK audio data, or null on failure.
+ */
+export async function audioFileToSilk(filePath: string): Promise<{ silkBuf: Buffer; durationMs: number } | null> {
+  try {
+    const { encode, isWav, getWavFileInfo } = await import("silk-wasm");
+
+    let wavBuf: Buffer;
+
+    // Read the raw file and check if it's already a WAV
+    const rawBuf = await fs.readFile(filePath);
+
+    if (isWav(rawBuf)) {
+      // Already WAV — check if it's mono 24kHz
+      const info = getWavFileInfo(rawBuf);
+      logger.debug(
+        `audioFileToSilk: input is WAV channels=${info.channels} sampleRate=${info.sampleRate} bitsPerSample=${info.bitsPerSample}`,
+      );
+
+      if (info.channels === 1 && info.sampleRate === SILK_SAMPLE_RATE && info.bitsPerSample === 16) {
+        wavBuf = rawBuf;
+      } else {
+        // Need to resample via ffmpeg
+        wavBuf = await ffmpegToWav(filePath);
+      }
+    } else {
+      // Not WAV — transcode via ffmpeg to mono 24kHz s16le WAV
+      wavBuf = await ffmpegToWav(filePath);
+    }
+
+    logger.debug(`audioFileToSilk: WAV ready, ${wavBuf.length} bytes, encoding to SILK`);
+    const result = await encode(wavBuf, SILK_SAMPLE_RATE);
+    logger.debug(`audioFileToSilk: SILK encoded, ${result.data.byteLength} bytes, duration=${result.duration}ms`);
+
+    return { silkBuf: Buffer.from(result.data.buffer, result.data.byteOffset, result.data.byteLength), durationMs: result.duration };
+  } catch (err) {
+    logger.warn(`audioFileToSilk: failed for ${filePath} err=${String(err)}`);
+    return null;
+  }
+}
+
+/**
+ * Use ffmpeg to convert any audio file to mono 24kHz 16-bit WAV.
+ */
+async function ffmpegToWav(inputPath: string): Promise<Buffer> {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const execFileAsync = promisify(execFile);
+
+  const tmpWav = inputPath + ".silk-convert.wav";
+
+  try {
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-i", inputPath,
+      "-ar", String(SILK_SAMPLE_RATE),
+      "-ac", "1",
+      "-sample_fmt", "s16",
+      "-f", "wav",
+      tmpWav,
+    ], { timeout: 30_000 });
+
+    const wavBuf = await fs.readFile(tmpWav);
+    logger.debug(`ffmpegToWav: converted ${inputPath} to WAV, ${wavBuf.length} bytes`);
+    return wavBuf;
+  } finally {
+    await fs.unlink(tmpWav).catch(() => {});
   }
 }
